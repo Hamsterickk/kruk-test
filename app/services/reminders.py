@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from flask import current_app
 
-from app.models import db, User, SentMark
+from app.models import db, User, SentMark, Meal, Goal, GoalDone
 from app.services import foods, body, goals, club, avatars, profile
 from app.services.tg import send, buttons
 
@@ -146,8 +146,20 @@ def _user_tick(user: User, now: datetime) -> int:
                 sent += send(user.tg_id, f"Как тренировка – {g.name}, {g.start_time}? Отметь:", kb)
     if user.role == 'trainer' and user.club_id:  # админ тренерских уведомлений не получает
         sent += _trainer_tick(user, now)
+    # итоги недели: спортсменам – в воскресенье вечером, тренерам – в понедельник утром
+    week_ref = (today - timedelta(days=today.weekday())).isoformat()
+    if user.role == 'athlete' and today.weekday() == WEEK_REPORT[0] and now.hour >= WEEK_REPORT[1] \
+            and mark(user.id, 'week', week_ref):
+        text = week_report(user, today)
+        if text:
+            sent += send(user.tg_id, text)
+    if user.role == 'trainer' and user.club_id and today.weekday() == TRAINER_DIGEST[0] \
+            and now.hour >= TRAINER_DIGEST[1] and mark(user.id, 'tweek', week_ref):
+        text = trainer_digest(user, today)
+        if text:
+            sent += send(user.tg_id, text)
     # итог дня
-    evening = datetime.combine(today, datetime.min.time()).replace(hour=EVENING_AT[0], minute=EVENING_AT[1])
+    evening =datetime.combine(today, datetime.min.time()).replace(hour=EVENING_AT[0], minute=EVENING_AT[1])
     if evening <= now and mark(user.id, 'evening', today.isoformat()):
         sent += send(user.tg_id, evening_summary(user, today))
     return sent
@@ -211,6 +223,116 @@ def notify_lead_released(trainer: User, group, day: date) -> int:
     kb = buttons([[('🙋 Беру', f"lead:{group.id}:{day}")]])
     return sum(send(o.tg_id, f"⚠️ {trainer.name} не сможет вести: {club.session_text(s)}\nКто ведёт?", kb)
                for o in _trainers(trainer.club_id, trainer.id))
+
+
+WEEK_REPORT = (6, 19)       # воскресенье, 19:00
+TRAINER_DIGEST = (0, 10)    # понедельник, 10:00
+MISSING_DAYS = 14           # «давно не был» – две недели без отметки «был»
+
+
+def _weeks(rows: list[dict], monday: date) -> tuple[int, int, int]:
+    """(был на этой неделе, занятий на этой неделе, серия недель подряд с хотя бы одной тренировкой).
+    Недели без занятий по расписанию серию не рвут."""
+    by_week: dict[date, list[dict]] = {}
+    for r in rows:
+        if r['cancelled']:
+            continue
+        d = date.fromisoformat(r['date'])
+        by_week.setdefault(d - timedelta(days=d.weekday()), []).append(r)
+    this = by_week.get(monday, [])
+    streak = 0
+    for i in range(9):
+        w = by_week.get(monday - timedelta(weeks=i))
+        if not w:
+            continue
+        if any(r['present'] for r in w):
+            streak += 1
+        elif i == 0:
+            continue  # эта неделя ещё не показатель, если не отметился – серия считается с прошлой
+        else:
+            break
+    return sum(1 for r in this if r['present']), len(this), streak
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def week_report(user: User, day: date) -> str | None:
+    """Итог недели спортсмену: тренировки и серия, плюс то, что он сам ведёт. Пусто – не пишем."""
+    monday = day - timedelta(days=day.weekday())
+    present, total, streak = _weeks(club.history(user.id, 63), monday)
+    lines = [f"📅 Итог недели, {user.name or 'чемпион'}"]
+    if total:
+        lines.append(f"🥋 Тренировки: {present} из {total}")
+        if present == total:
+            lines.append('Ни одной пропущенной – так держать 💪')
+        elif present == 0:
+            lines.append('На этой неделе не получилось дойти – на следующей ждём 👊')
+    if streak >= 2:
+        lines.append(f"🔥 Серия: {streak} {_plural(streak, 'неделя', 'недели', 'недель')} подряд с тренировками")
+    meals = Meal.query.filter(Meal.user_id == user.id, Meal.on_date >= monday, Meal.on_date <= day).all()
+    if meals:
+        days: dict[date, float] = {}
+        for m in meals:
+            days[m.on_date] = days.get(m.on_date, 0) + (m.kcal or 0)
+        avg = round(sum(days.values()) / len(days))
+        norm = f" при норме {user.kcal_target}" if user.kcal_target else ''
+        lines.append(f"🍽 Еду записывал {len(days)} {_plural(len(days), 'день', 'дня', 'дней')}, в среднем {avg} ккал{norm}")
+    s = body.summary(user.id, 7)
+    if s['weight_change'] is not None:
+        ch = s['weight_change']
+        lines.append(f"⚖️ Вес: {s['weight']:g} кг ({'+' if ch > 0 else ''}{ch:g} за неделю)")
+    if s['steps_avg']:
+        lines.append(f"👟 Шаги: в среднем {s['steps_avg']} в день")
+    if s['sleep_avg']:
+        lines.append(f"😴 Сон: в среднем {s['sleep_avg']:g} ч")
+    done = GoalDone.query.join(Goal, Goal.id == GoalDone.goal_id).filter(
+        Goal.user_id == user.id, GoalDone.on_date >= monday, GoalDone.on_date <= day).count()
+    if done:
+        lines.append(f"🎯 Целей выполнено: {done}")
+    if len(lines) == 1:
+        return None  # ни тренировок, ни записей – пустой отчёт только раздражает
+    if not total and not club.user_groups(user.id):
+        lines.append('\nТренер ещё не поставил тебе группу – как поставит, буду напоминать о тренировках.')
+    return '\n'.join(lines)
+
+
+def trainer_digest(trainer: User, day: date) -> str | None:
+    """Сводка тренеру по клубу: кто без группы и кто две недели не отмечался на тренировках."""
+    athletes = User.query.filter(User.club_id == trainer.club_id, User.is_active == True,  # noqa: E712
+                                 User.role == 'athlete', User.onboarding_step.is_(None)).all()
+    if not athletes:
+        return None
+    no_group, missing, total_present, total_sessions = [], [], 0, 0
+    last_monday = day - timedelta(days=day.weekday() + 7)
+    for a in athletes:
+        if not club.user_groups(a.id):
+            no_group.append(a.name or '?')
+            continue
+        hist = [r for r in club.history(a.id, 60) if not r['cancelled']]
+        week = [r for r in hist if last_monday.isoformat() <= r['date'] < (last_monday + timedelta(days=7)).isoformat()]
+        total_present += sum(1 for r in week if r['present'])
+        total_sessions += len(week)
+        recent = [r for r in hist if r['date'] >= (day - timedelta(days=MISSING_DAYS)).isoformat()]
+        if len(recent) >= 2 and not any(r['present'] for r in recent):
+            last = next((r['date'] for r in hist if r['present']), None)
+            missing.append(f"{a.name or '?'} – {'последний раз ' + last[8:10] + '.' + last[5:7] if last else 'ни разу не отмечался'}")
+    lines = ['📊 Клуб за прошлую неделю']
+    if total_sessions:
+        lines.append(f"Отметок «был»: {total_present} из {total_sessions} ({round(total_present * 100 / total_sessions)}%)")
+    if missing:
+        lines.append(f"\n⚠️ Нет отметки «был» 2+ недели ({len(missing)}) – может, стоит написать:")
+        lines += [f"• {x}" for x in missing[:15]]
+    if no_group:
+        lines.append(f"\n🆕 Без группы ({len(no_group)}): {', '.join(no_group[:15])}")
+        lines.append('Поставь в приложении: «Тренер» → «Спортсмены» → нажми на человека. Пока группы нет, '
+                     'бот не может напоминать ему о тренировках.')
+    if not missing and not no_group:
+        lines.append('Все в группах и ходят 💪')
+    return '\n'.join(lines)
 
 
 def evening_summary(user: User, day: date) -> str:

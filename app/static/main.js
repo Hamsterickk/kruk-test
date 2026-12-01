@@ -627,6 +627,8 @@ document.getElementById('bodySaveBtn').addEventListener('click', async () => {
   loaders.body();
 });
 
+segInit(document.getElementById('pSex'));
+
 async function loadProfile() {
   me = await api('/api/me');
   if (!me) return;
@@ -634,7 +636,8 @@ async function loadProfile() {
   document.getElementById('pProtein').value = me.protein_target ?? '';
   document.getElementById('pAge').value = me.age ?? '';
   document.getElementById('pHeight').value = me.height_cm ?? '';
-  document.getElementById('normText').textContent = !me.kcal_target ? 'Норма появится, когда будут рост, возраст и вес'
+  document.querySelectorAll('#pSex button').forEach((b) => b.classList.toggle('active', b.dataset.v === me.sex));
+  document.getElementById('normText').textContent = !me.kcal_target ? 'Норму калорий посчитаю, когда будут пол, рост, возраст и вес (вес – в блоке выше). Это по желанию'
     : me.kcal_manual || me.protein_manual ? 'Норма твоя. Сотри число и сохрани – снова посчитаю по весу, росту и возрасту'
       : 'Посчитано по весу, росту и возрасту. Можно поставить своё';
 }
@@ -644,6 +647,8 @@ document.getElementById('profileSaveBtn').addEventListener('click', async () => 
   const body = {};
   if (v('pAge')) body.age = v('pAge');
   if (v('pHeight')) body.height_cm = v('pHeight');
+  const sex = document.querySelector('#pSex button.active');
+  if (sex) body.sex = sex.dataset.v;
   // норму шлём, только если её поменяли руками: иначе она станет «своей»
   if (v('pKcal') !== String(me.kcal_target ?? '')) body.kcal_target = v('pKcal');
   if (v('pProtein') !== String(me.protein_target ?? '')) body.protein_target = v('pProtein');

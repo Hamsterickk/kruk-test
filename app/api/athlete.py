@@ -51,10 +51,12 @@ def me():
 def update_me():
     u, data = g.user, request.json or {}
     if 'age' in data:
-        a = _num(data['age'], 18, 90)
+        a = _num(data['age'], 5, 90)
         if a is None:
-            return jsonify({'error': 'Возраст от 18 до 90'}), 400
+            return jsonify({'error': 'Возраст от 5 до 90'}), 400
         u.age = int(a)
+    if data.get('sex') in ('m', 'f'):
+        u.sex = data['sex']
     if 'height_cm' in data:
         h = _num(data['height_cm'], 120, 230)
         if h is None:

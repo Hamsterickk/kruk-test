@@ -87,17 +87,65 @@ def question(user_id: int) -> tuple[str, list]:
     rows = []
     if step == 'name' and u.name:
         rows = [[(f"Оставить: {u.name}"[:40], 'ob:name_keep')]]
-    elif step == 'sex':
-        rows = [[('Мужской', 'ob:sex:m'), ('Женский', 'ob:sex:f')]]
     if u.is_trainer:
         rows.append([('Пропустить анкету', 'ob:skip')])
-    n = profile.STEPS.index(step) + 1
-    return f"Анкета {n}/{len(profile.STEPS)}. {profile.QUESTIONS[step]}", rows
+    n = profile.STEPS.index(step) + 1 if step in profile.STEPS else 1
+    return f"Анкета {n}/{len(profile.STEPS)}. {profile.QUESTIONS.get(step, '')}", rows
+
+
+NORM_OFFER = ('🍽 Хочешь, посчитаю твою норму калорий и белка? Ещё 3 коротких вопроса: пол, рост, вес.\n'
+              'Не нужно – просто пропусти, всё остальное работает и так.')
+NORM_LATER = 'Ок 👌 Посчитать норму можно в любой момент: команда /norm или в приложении «Тело» → «Профиль».'
+
+
+def extra_question(user_id: int) -> tuple[str, list]:
+    u = db.session.get(User, user_id)
+    step = u.profile_step
+    rows = [[('Мужской', 'pf:sex:m'), ('Женский', 'pf:sex:f')]] if step == 'sex' else []
+    rows.append([('Пропустить вопрос', 'pf:skip'), ('Потом', 'pf:stop')])
+    return f"Норма {profile.EXTRA.index(step) + 1}/{len(profile.EXTRA)}. {profile.QUESTIONS[step]}", rows
+
+
+def extra_start(user_id: int) -> bool:
+    """Начать вопросы для нормы. False – всё уже заполнено."""
+    u = db.session.get(User, user_id)
+    u.profile_step = profile.next_extra(u)
+    db.session.commit()
+    return bool(u.profile_step)
+
+
+def extra_skip(user_id: int) -> str | None:
+    u = db.session.get(User, user_id)
+    u.profile_step = profile.next_extra(u, u.profile_step) if u.profile_step else None
+    db.session.commit()
+    return u.profile_step
+
+
+def extra_stop(user_id: int):
+    u = db.session.get(User, user_id)
+    u.profile_step = None
+    db.session.commit()
+
+
+def extra_pending(user_id: int) -> str | None:
+    return db.session.get(User, user_id).profile_step
+
+
+def extra_done_text(user_id: int) -> str:
+    u = db.session.get(User, user_id)
+    if u.kcal_target:
+        return (f"Готово 🔥 {profile.norm_text(u)}.\nТеперь в приложении и в итоге дня видно, сколько осталось. "
+                f"Поменять – «Тело» → «Профиль» или напиши «моя норма 2400».")
+    return 'Записал. Для нормы не хватает пары ответов – добавишь, когда захочешь: /norm'
+
+
+def _extra_answer(user_id: int, text: str) -> str | None:
+    return profile.extra_answer(db.session.get(User, user_id), text)
 
 
 def finish_text(user_id: int) -> str:
     u = db.session.get(User, user_id)
-    lines = ['Готово 🔥', profile.norm_text(u), '']
+    lines = [f"Готово 🔥 Добро пожаловать, {u.name}!", '']
     if u.role == ATHLETE:
         lines.append('Группы и расписание тебе поставит тренер – я сразу напишу.')
     else:
@@ -181,7 +229,7 @@ def user_state(tg_id: int) -> dict | None:
     u = User.query.filter_by(tg_id=tg_id).first()
     if not u:
         return None
-    return {'id': u.id, 'active': u.is_active, 'step': u.onboarding_step}
+    return {'id': u.id, 'active': u.is_active, 'step': u.onboarding_step, 'pstep': u.profile_step}
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -215,6 +263,24 @@ async def _after_answer(update: Update, user_id: int):
         return
     await _reply(update, await run(finish_text, user_id), _app_kb())
     await run(notify_trainers_new, user_id)
+    await _reply(update, NORM_OFFER, _kb([[('🍽 Посчитать норму', 'pf:start'), ('Не сейчас', 'pf:stop')]]))
+
+
+async def _ask_extra(update: Update, user_id: int):
+    """Следующий вопрос для нормы или итог, если вопросов больше нет."""
+    if await run(extra_pending, user_id):
+        text, rows = await run(extra_question, user_id)
+        await _reply(update, text, _kb(rows))
+    else:
+        await _reply(update, await run(extra_done_text, user_id))
+
+
+async def cmd_norm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    state = await run(user_state, update.effective_user.id)
+    if not state or not state['active'] or state['step']:
+        return
+    await run(extra_start, state['id'])
+    await _ask_extra(update, state['id'])
 
 
 def _answer(user_id: int, value: str) -> str | None:
@@ -242,6 +308,15 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await _after_answer(update, state['id'])
         return
+    prefix = ''
+    if state['pstep']:
+        err = await run(_extra_answer, state['id'], text)
+        if not err:
+            await _ask_extra(update, state['id'])
+            return
+        # написал не ответ, а что-то своё (еду, вопрос) – вопросы для нормы откладываем и разбираем как обычно
+        await run(extra_stop, state['id'])
+        prefix = 'Норму посчитаем потом – /norm\n\n'
     stop = asyncio.Event()
     typing = asyncio.create_task(_typing(context.bot, update.effective_chat.id, stop))
     try:
@@ -249,7 +324,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     finally:
         stop.set()
         await typing
-    await _reply(update, out['text'], _markup_from_dict(out.get('markup')))
+    await _reply(update, prefix + out['text'], _markup_from_dict(out.get('markup')))
 
 
 async def _typing(bot, chat_id: int, stop: asyncio.Event):
@@ -326,6 +401,28 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                       disable_web_page_preview=True)
         except BadRequest:
             pass
+        return
+    if data.startswith('pf:'):
+        await q.answer()
+        if state['step']:
+            return
+        try:
+            await q.edit_message_reply_markup(None)
+        except BadRequest:
+            pass
+        action = data.split(':')
+        if action[1] == 'start':
+            await run(extra_start, state['id'])
+            await _ask_extra(update, state['id'])
+        elif action[1] == 'stop':
+            await run(extra_stop, state['id'])
+            await _reply(update, NORM_LATER)
+        elif action[1] == 'skip':
+            await run(extra_skip, state['id'])
+            await _ask_extra(update, state['id'])
+        elif action[1] == 'sex' and len(action) == 3 and state['pstep'] == 'sex':
+            await run(_extra_answer, state['id'], action[2])
+            await _ask_extra(update, state['id'])
         return
     if data.startswith('bc:'):
         await on_broadcast(update, context, data)
@@ -522,6 +619,7 @@ async def setup_menu(app: Application):
             logger.warning('Не получилось поставить кнопку приложения', exc_info=True)
     try:
         await app.bot.set_my_commands([('help', 'Инструкция: как пользоваться'), ('app', 'Открыть приложение'),
+                                       ('norm', 'Посчитать норму калорий'),
                                        ('start', 'Перезапустить бота')])
     except Exception:
         logger.warning('Не получилось поставить список команд', exc_info=True)
@@ -536,6 +634,7 @@ def build(flask_app) -> Application:
     application.add_handler(CommandHandler('help', cmd_help))
     application.add_handler(CommandHandler('admin', cmd_admin))
     application.add_handler(CommandHandler('send', cmd_send))
+    application.add_handler(CommandHandler('norm', cmd_norm))
     application.add_handler(CallbackQueryHandler(on_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     application.add_handler(MessageHandler(~filters.TEXT & ~filters.COMMAND, on_other))

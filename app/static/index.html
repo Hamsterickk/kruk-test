@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/600.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/700.css">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div id="gate" class="gate hidden">
@@ -137,7 +137,9 @@
 
       <div class="widget">
         <h3>Профиль и норма</h3>
-        <div class="grid2">
+        <div class="form-label">Пол</div>
+        <div class="seg" id="pSex"><button type="button" data-v="m">Мужской</button><button type="button" data-v="f">Женский</button></div>
+        <div class="grid2" style="margin-top:10px">
           <label class="field">Норма, ккал<input type="number" id="pKcal" inputmode="numeric"></label>
           <label class="field">Белок, г<input type="number" id="pProtein" inputmode="numeric"></label>
           <label class="field">Возраст<input type="number" id="pAge" inputmode="numeric"></label>
@@ -257,6 +259,6 @@
     </div>
   </div>
   <div id="toast"></div>
-  <script src="main.js?v=7"></script>
+  <script src="main.js?v=8"></script>
 </body>
 </html>

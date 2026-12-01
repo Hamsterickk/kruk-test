@@ -15,6 +15,7 @@ NEW_COLUMNS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS protein_manual BOOLEAN DEFAULT FALSE",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_id VARCHAR(200)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_checked_at TIMESTAMP",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_step VARCHAR(24)",
 ]
 
 with app.app_context():
@@ -29,7 +30,8 @@ with app.app_context():
     if trainers:
         Membership.query.filter(Membership.user_id.in_(trainers)).delete(synchronize_session=False)
     # вопроса про цель больше нет: кто на нём застрял – анкета пройдена
-    for u in User.query.filter_by(onboarding_step='goal').all():
+    # в анкете теперь только имя и возраст: кто стоит на поле, росте или весе – анкета пройдена
+    for u in User.query.filter(User.onboarding_step.in_(['goal', 'sex', 'height', 'weight'])).all():
         u.onboarding_step = None
         profile.compute_targets(u, profile.latest_weight(u.id))
     # мусор, который ИИ успел положить в личные базы: без букв в названии или с нулём калорий

@@ -30,6 +30,7 @@ class User(db.Model):
     last_seen_at = db.Column(db.DateTime)
     # анкета
     onboarding_step = db.Column(db.String(24))  # шаг анкеты, None – пройдена
+    profile_step = db.Column(db.String(24))     # вопрос для нормы калорий по желанию, None – не спрашиваем
     sex = db.Column(db.String(1))
     age = db.Column(db.Integer)
     height_cm = db.Column(db.Integer)

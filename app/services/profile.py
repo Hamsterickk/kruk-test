@@ -5,14 +5,17 @@ from app.models import db, User
 from app.services import body
 from datetime import date
 
-STEPS = ['name', 'sex', 'age', 'height', 'weight']
+# Обязательно при входе – только имя и возраст. Пол, рост и вес – по желанию, для нормы калорий
+STEPS = ['name', 'age']
+EXTRA = ['sex', 'height', 'weight']
 QUESTIONS = {
     'name': 'Как тебя зовут?',
-    'sex': 'Пол?',
     'age': 'Сколько тебе лет? Напиши числом',
-    'height': 'Рост в сантиметрах?',
+    'sex': 'Пол?',
+    'height': 'Рост в сантиметрах? Например 178',
     'weight': 'Вес сейчас, кг? Например 74.5',
 }
+NUM_RE = re.compile(r'\d+(?:[.,]\d+)?')
 
 
 def compute_targets(user: User, weight: float | None) -> None:
@@ -58,9 +61,14 @@ def latest_weight(user_id: int) -> float | None:
     return body.summary(user_id).get('weight')
 
 
-def answer(user: User, text: str) -> str | None:
-    """Ответ на текущий вопрос анкеты. Возвращает ошибку или None, если принято."""
-    step = user.onboarding_step
+def _number(text: str) -> float | None:
+    """«25 лет», «178 см», «74,5 кг» – берём число."""
+    m = NUM_RE.search(text or '')
+    return float(m.group().replace(',', '.')) if m else None
+
+
+def apply(user: User, step: str, text: str) -> str | None:
+    """Записать ответ на вопрос step. Ошибка или None."""
     text = (text or '').strip()
     if step == 'name':
         name = clean_name(text)
@@ -77,25 +85,58 @@ def answer(user: User, text: str) -> str | None:
             return 'Выбери кнопкой: мужской или женский'
     elif step == 'age':
         # в клубе есть и дети – раньше младше 18 застревали на этом вопросе навсегда
-        if not re.fullmatch(r'\d{1,2}', text) or not 5 <= int(text) <= 90:
+        n = _number(text)
+        if n is None or not 5 <= n <= 90:
             return 'Напиши возраст просто числом, например 25'
-        user.age = int(text)
+        user.age = int(n)
     elif step == 'height':
-        if not re.fullmatch(r'\d{3}', text) or not 120 <= int(text) <= 230:
+        n = _number(text)
+        if n is None or not 100 <= n <= 230:
             return 'Рост числом в сантиметрах, например 178'
-        user.height_cm = int(text)
+        user.height_cm = int(n)
     elif step == 'weight':
-        try:
-            w = float(text.replace(',', '.'))
-        except ValueError:
+        n = _number(text)
+        if n is None or not 20 <= n <= 250:
             return 'Вес числом, например 74.5'
-        if not 30 <= w <= 250:
-            return 'Вес числом, например 74.5'
-        body.save(user.id, date.today(), weight=w)
-    nxt = STEPS.index(step) + 1
+        body.save(user.id, date.today(), weight=n)
+    return None
+
+
+def answer(user: User, text: str) -> str | None:
+    """Ответ на текущий вопрос анкеты. Возвращает ошибку или None, если принято."""
+    step = user.onboarding_step
+    err = apply(user, step, text)
+    if err:
+        return err
+    nxt = STEPS.index(step) + 1 if step in STEPS else len(STEPS)
     user.onboarding_step = STEPS[nxt] if nxt < len(STEPS) else None
     if user.onboarding_step is None:
         compute_targets(user, latest_weight(user.id))
+    db.session.commit()
+    return None
+
+
+# ===== НОРМА ПО ЖЕЛАНИЮ: пол, рост, вес =====
+
+def _filled(user: User, step: str) -> bool:
+    return {'sex': bool(user.sex), 'height': bool(user.height_cm),
+            'weight': latest_weight(user.id) is not None}[step]
+
+
+def next_extra(user: User, after: str | None = None) -> str | None:
+    """Следующий незаполненный вопрос для нормы после after."""
+    start = EXTRA.index(after) + 1 if after in EXTRA else 0
+    return next((s for s in EXTRA[start:] if not _filled(user, s)), None)
+
+
+def extra_answer(user: User, text: str) -> str | None:
+    """Ответ на вопрос для нормы. Ошибка или None – тогда profile_step уже следующий."""
+    step = user.profile_step
+    err = apply(user, step, text)
+    if err:
+        return err
+    user.profile_step = next_extra(user, step)
+    compute_targets(user, latest_weight(user.id))
     db.session.commit()
     return None
 
@@ -108,5 +149,5 @@ def skip(user: User):
 
 def norm_text(user: User) -> str:
     if not user.kcal_target:
-        return 'Норму посчитаю, когда будут рост, вес и возраст'
+        return 'Норму калорий пока не считаю: нужны пол, рост и вес'
     return f"Твоя норма: {user.kcal_target} ккал в день, белок {user.protein_target} г"
