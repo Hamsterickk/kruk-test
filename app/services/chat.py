@@ -110,12 +110,26 @@ def _ai(user, text: str, prior: list[dict]) -> dict:
     try:
         result = ai.reply(user, text, prior)
     except ai.AiUnavailable:
-        return {'text': "ИИ сейчас не отвечает. Записи скриптом работают:\n\n" + HELP, 'markup': None}
+        return {'text': "ИИ сейчас не отвечает. Записи скриптом работают:\n\n" + HELP, 'markup': REPORT_KB}
     except Exception:
         db.session.rollback()
         logger.exception('Ошибка ИИ')
-        return {'text': 'Что-то пошло не так, попробуй ещё раз', 'markup': None}
+        return {'text': 'Что-то пошло не так, попробуй ещё раз', 'markup': REPORT_KB}
     return {'text': result['text'], 'markup': None}
+
+
+# Кнопка под ошибкой: обращение в поддержку сразу с тем, что было перед ней
+REPORT_KB = {'inline_keyboard': [[{'text': '🆘 Сообщить о проблеме', 'callback_data': 'sup:err'}]]}
+
+
+def report_error(user) -> str:
+    from app.services import support
+    last = history(user.id, 6)
+    context = '\n'.join(f"{'Человек' if m.role == 'user' else 'Бот'}: {m.content[:300]}" for m in last)
+    t, answer = support.create(user, 'Ошибка в боте – нажал «Сообщить о проблеме»', 'error', context)
+    if t:
+        answer += '\nЕсли хочешь – напиши через /support, что именно хотел сделать, так быстрее разберёмся.'
+    return answer
 
 
 # ===== КНОПКИ =====
@@ -123,6 +137,8 @@ def _ai(user, text: str, prior: list[dict]) -> dict:
 def callback(user, data: str) -> str:
     """Нажатие кнопки → текст ответа. Одинаково из телеграма и из приложения."""
     kind, _, rest = data.partition(':')
+    if data == 'sup:err':
+        return report_error(user)
     if kind in ('rem', 'remno'):
         Pending.query.filter_by(user_id=user.id).delete()
         db.session.commit()

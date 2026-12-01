@@ -1128,6 +1128,9 @@ async function openHelp() {
     renderGuide(guides[Number(b.dataset.i)]);
   }));
   renderGuide(guides[0]);
+  const isAdmin = me && me.role === 'admin';
+  document.getElementById('supportBox').classList.toggle('hidden', isAdmin);
+  if (!isAdmin) loadSupportMine();
   document.getElementById('helpSheet').classList.remove('hidden');
   document.body.classList.add('locked');
 }
@@ -1144,6 +1147,28 @@ function renderGuide(g) {
     body.appendChild(item);
   });
 }
+
+async function loadSupportMine() {
+  const box = document.getElementById('supportMine');
+  const items = await api('/api/support');
+  box.innerHTML = items && items.length
+    ? `<div class="form-label" style="margin-top:12px">Твои обращения</div>${items.map((t) => `<div class="hint">№${t.id} · <b>${esc(t.status)}</b> · ${esc(t.text)}</div>`).join('')}`
+    : '';
+}
+
+document.getElementById('supportSend').addEventListener('click', async () => {
+  const input = document.getElementById('supportText');
+  const text = input.value.trim();
+  if (text.length < 3) { toast('Опиши проблему хотя бы парой слов'); return; }
+  const btn = document.getElementById('supportSend');
+  btn.disabled = true;
+  const r = await api('/api/support', { json: { text } });
+  btn.disabled = false;
+  if (!r) return;
+  input.value = '';
+  toast(`Обращение №${r.id} принято – ответим в чате с ботом`);
+  loadSupportMine();
+});
 
 function closeHelp() {
   document.getElementById('helpSheet').classList.add('hidden');

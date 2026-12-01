@@ -42,10 +42,12 @@ def webapp_button(text: str = 'Открыть приложение') -> dict | N
     return {'inline_keyboard': [[{'text': text, 'web_app': {'url': url}}]]} if url else None
 
 
-def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = True, keep: bool = False) -> bool:
+def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = True, keep: bool = False,
+         to_admin: bool = False) -> bool:
     """Сообщение от бота по его инициативе. Админу бот сам ничего не пишет – только отвечает.
-    keep – не удалять при ночной чистке (рассылка админа)."""
-    if tg_id and tg_id == current_app.config.get('ADMIN_TELEGRAM_ID'):
+    keep – не удалять при ночной чистке (рассылка, ответы поддержки).
+    to_admin – исключение: обращение в поддержку ждёт решения админа."""
+    if tg_id and tg_id == current_app.config.get('ADMIN_TELEGRAM_ID') and not to_admin:
         return False
     token = current_app.config.get('TELEGRAM_BOT_TOKEN')
     if not token:

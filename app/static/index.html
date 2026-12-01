@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/600.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/700.css">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div id="gate" class="gate hidden">
@@ -237,6 +237,13 @@
       </div>
       <div class="seg hidden" id="helpTabs"></div>
       <div id="helpBody"></div>
+      <div class="support-box" id="supportBox">
+        <div class="ai-title">🆘 Не нашёл ответа?</div>
+        <div class="ai-text">Напиши, что случилось или что хочешь поменять. Ответим в чате с ботом – обычно в течение дня.</div>
+        <textarea id="supportText" rows="3" maxlength="2000" placeholder="Например: не записывается еда, не пришло напоминание…"></textarea>
+        <button type="button" class="btn btn-accent" id="supportSend">Отправить в поддержку</button>
+        <div id="supportMine"></div>
+      </div>
     </div>
   </div>
 
@@ -259,6 +266,6 @@
     </div>
   </div>
   <div id="toast"></div>
-  <script src="main.js?v=8"></script>
+  <script src="main.js?v=9"></script>
 </body>
 </html>

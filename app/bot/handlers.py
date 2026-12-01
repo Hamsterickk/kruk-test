@@ -10,7 +10,7 @@ from telegram.error import BadRequest
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
 from app.models import db, User, Club, Message, AiUsage, Goal, ATHLETE, TRAINER, ADMIN
-from app.services import chat, profile, goals, reminders, club, avatars, guide
+from app.services import chat, profile, goals, reminders, club, avatars, guide, support
 from app.services.tg import md_to_html, send, remember, clean_chats
 from app.services.club import new_code
 
@@ -300,6 +300,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text.strip().lower().strip('!?. ') in HELP_WORDS:
         await cmd_help(update, context)
         return
+    if context.user_data.pop('support_wait', False):
+        await _reply(update, await run(_support_create, state['id'], text, 'bot'))
+        return
     if state['step']:
         err = await run(_answer, state['id'], text)
         if err:
@@ -403,6 +406,28 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                       disable_web_page_preview=True)
         except BadRequest:
             pass
+        return
+    if data in ('sup:new', 'sup:cancel'):
+        await q.answer()
+        if data == 'sup:new':
+            context.user_data['support_wait'] = True
+            await _reply(update, SUPPORT_PROMPT, _kb([[('Отмена', 'sup:cancel')]]))
+        else:
+            context.user_data.pop('support_wait', None)
+            try:
+                await q.edit_message_text('Ок, отменил. Понадобится – /support')
+            except BadRequest:
+                pass
+        return
+    if data.startswith('tk:'):
+        _, verdict, tid = (data.split(':') + ['', ''])[:3]
+        text = await run(_ticket_decide, tg.id, int(tid or 0), verdict == 'ok')
+        await q.answer(text[:190])
+        try:
+            await q.edit_message_reply_markup(None)
+        except BadRequest:
+            pass
+        await _reply(update, text)
         return
     if data.startswith('pf:'):
         await q.answer()
@@ -509,13 +534,78 @@ def admin_stats(tg_id: int) -> str | None:
             f"ИИ сегодня: {sum(a.requests for a in ai)} запросов, {sum(a.tokens for a in ai)} токенов\n\n"
             f"Ссылка спортсменам: https://t.me/{name}?start={c.join_code}\n"
             f"Ссылка тренерам: https://t.me/{name}?start={c.trainer_code}\n\n"
-            f"Рассылка: /send и текст в том же сообщении")
+            f"Рассылка: /send и текст в том же сообщении\n"
+            f"Поддержка: открытых обращений {len(support.open_list())}, ждут тебя "
+            f"{sum(1 for t in support.open_list() if t.status == 'waiting_admin')} – /tickets")
 
 
 async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = await run(admin_stats, update.effective_user.id)
     if text:
         await _track(await update.effective_message.reply_text(text, disable_web_page_preview=True))
+
+
+# ===== ТЕХПОДДЕРЖКА =====
+
+SUPPORT_PROMPT = ('🆘 **Поддержка**\n\nОпиши одним сообщением, что случилось или что хочешь поменять. '
+                  'Например: «не записывается еда», «не пришло напоминание», «хочу, чтобы бот умел…».\n\n'
+                  'Отвечаем здесь же, в боте – обычно в течение дня.')
+
+
+def _support_create(user_id: int, text: str, source: str) -> str:
+    return support.create(db.session.get(User, user_id), text, source)[1]
+
+
+def _support_mine(user_id: int) -> str:
+    items = support.mine(user_id)
+    if not items:
+        return ''
+    lines = ['\n\nТвои обращения:']
+    lines += [f"• №{t.id} – {support.STATUS_TEXT.get(t.status, t.status)}: {t.text[:50]}" for t in items]
+    return '\n'.join(lines)
+
+
+async def cmd_support(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/support текст – сразу обращение. Просто /support – бот ждёт описание следующим сообщением."""
+    state = await run(user_state, update.effective_user.id)
+    if not state or not state['active']:
+        await _reply(update, INVITE_ONLY)
+        return
+    parts = (update.effective_message.text or '').split(None, 1)
+    if len(parts) > 1 and parts[1].strip():
+        await _reply(update, await run(_support_create, state['id'], parts[1], 'bot'))
+        return
+    context.user_data['support_wait'] = True
+    await _reply(update, SUPPORT_PROMPT + await run(_support_mine, state['id']), _kb([[('Отмена', 'sup:cancel')]]))
+
+
+def _ticket_decide(tg_id: int, ticket_id: int, approve: bool) -> str:
+    u = User.query.filter_by(tg_id=tg_id).first()
+    return support.decide(u, ticket_id, approve) if u else 'Нет доступа'
+
+
+def _tickets_overview(tg_id: int) -> list[tuple[str, dict | None]] | None:
+    u = User.query.filter_by(tg_id=tg_id).first()
+    if not u or u.role != ADMIN:
+        return None
+    items = support.open_list()
+    if not items:
+        return [('Открытых обращений нет 👌', None)]
+    out = [(f"Открытых обращений: {len(items)}", None)]
+    for t in items[-10:]:
+        out.append((support.admin_text(t), support.admin_buttons(t.id) if t.status == 'waiting_admin' else None))
+    return out
+
+
+async def cmd_tickets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Админу: открытые обращения. Те, что ждут решения, – с кнопками «Делать / Не делать»."""
+    items = await run(_tickets_overview, update.effective_user.id)
+    if items is None:
+        return
+    for text, markup in items:
+        sent = await update.effective_message.reply_text(text[:3900], reply_markup=_markup_from_dict(markup),
+                                                         disable_web_page_preview=True)
+        await _track(sent)
 
 
 # ===== РАССЫЛКА (только админ) =====
@@ -621,7 +711,7 @@ async def setup_menu(app: Application):
             logger.warning('Не получилось поставить кнопку приложения', exc_info=True)
     try:
         await app.bot.set_my_commands([('help', 'Инструкция: как пользоваться'), ('app', 'Открыть приложение'),
-                                       ('norm', 'Посчитать норму калорий'),
+                                       ('norm', 'Посчитать норму калорий'), ('support', 'Написать в поддержку'),
                                        ('start', 'Перезапустить бота')])
     except Exception:
         logger.warning('Не получилось поставить список команд', exc_info=True)
@@ -637,6 +727,8 @@ def build(flask_app) -> Application:
     application.add_handler(CommandHandler('admin', cmd_admin))
     application.add_handler(CommandHandler('send', cmd_send))
     application.add_handler(CommandHandler('norm', cmd_norm))
+    application.add_handler(CommandHandler('support', cmd_support))
+    application.add_handler(CommandHandler('tickets', cmd_tickets))
     application.add_handler(CallbackQueryHandler(on_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     application.add_handler(MessageHandler(~filters.TEXT & ~filters.COMMAND, on_other))

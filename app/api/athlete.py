@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request, g, send_file, abort
 
 from app.auth import user_required
 from app.models import db, Club, Food, Meal, Goal, Location
-from app.services import foods, body, goals, club, chat, profile, ai, avatars, guide
+from app.services import foods, body, goals, club, chat, profile, ai, avatars, guide, support
 
 bp = Blueprint('athlete', __name__)
 
@@ -206,6 +206,22 @@ def food_ai():
     if not new:
         return jsonify({'error': out.get('text') or 'ИИ не смог посчитать, попробуй написать иначе'}), 422
     return jsonify({'meals': [_meal_json(m) for m in new], 'left': ai.left_today(g.user.id)})
+
+
+@bp.route('/support', methods=['POST'])
+@user_required
+def support_send():
+    t, answer = support.create(g.user, str((request.json or {}).get('text') or ''), 'app')
+    if not t:
+        return jsonify({'error': answer}), 400
+    return jsonify({'id': t.id, 'reply': answer})
+
+
+@bp.route('/support')
+@user_required
+def support_mine():
+    return jsonify([{'id': t.id, 'text': t.text[:80], 'status': support.STATUS_TEXT.get(t.status, t.status)}
+                    for t in support.mine(g.user.id)])
 
 
 @bp.route('/guide')

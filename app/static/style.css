@@ -435,3 +435,7 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appe
 .reg-title { margin-bottom: 4px; }
 .reg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
 .reg-row .person { flex: 1; min-width: 0; }
+
+/* поддержка в «Помощи» */
+.support-box { margin-top: 14px; padding: 14px; border-radius: 16px; border: 1px solid rgba(61,220,143,.25); background: rgba(61,220,143,.06); }
+.support-box textarea { margin-top: 4px; resize: vertical; }
