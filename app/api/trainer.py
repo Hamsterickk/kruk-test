@@ -43,7 +43,8 @@ def overview():
                          'groups': [x.name for x in club.user_groups(u.id)], 'attendance': stats['percent'],
                          'weight': s['weight'], 'weight_change': s['weight_change'],
                          'last_seen': u.last_seen_at.isoformat() if u.last_seen_at else None})
-    pending = [{'id': u.id, 'name': u.name or u.username or str(u.tg_id)} for u in people
+    pending = [{'id': u.id, 'name': u.name or u.username or str(u.tg_id),
+                'since': u.created_at.date().isoformat() if u.created_at else None} for u in people
                if u.onboarding_step is not None and u.role != ADMIN]
     groups = Group.query.filter_by(club_id=c.id, is_active=True).order_by(Group.location_id, Group.start_time).all()
     return jsonify({
@@ -55,6 +56,19 @@ def overview():
         'locations': [{'id': l.id, 'name': l.name, 'address': l.address}
                       for l in Location.query.filter_by(club_id=c.id).order_by(Location.id).all()],
     })
+
+
+@bp.route('/registering/<int:user_id>', methods=['DELETE'])
+@trainer_required
+def registering_remove(user_id):
+    """Зашёл по ссылке и бросил анкету – тренер убирает из списка. Захочет вернуться –
+    по новой ссылке, анкета продолжится с того же места."""
+    u = db.session.get(User, user_id)
+    if not u or u.club_id != g.user.club_id or u.onboarding_step is None or u.role == ADMIN:
+        return jsonify({'error': 'Не найден'}), 404
+    u.is_active = False
+    db.session.commit()
+    return jsonify({'ok': True})
 
 
 @bp.route('/links')

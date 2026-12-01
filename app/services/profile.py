@@ -76,8 +76,9 @@ def answer(user: User, text: str) -> str | None:
         else:
             return 'Выбери кнопкой: мужской или женский'
     elif step == 'age':
-        if not re.fullmatch(r'\d{1,2}', text) or not 18 <= int(text) <= 90:
-            return 'Нужен возраст числом, от 18 лет'
+        # в клубе есть и дети – раньше младше 18 застревали на этом вопросе навсегда
+        if not re.fullmatch(r'\d{1,2}', text) or not 5 <= int(text) <= 90:
+            return 'Напиши возраст просто числом, например 25'
         user.age = int(text)
     elif step == 'height':
         if not re.fullmatch(r'\d{3}', text) or not 120 <= int(text) <= 230:

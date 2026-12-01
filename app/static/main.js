@@ -852,7 +852,19 @@ loaders.trainer = async () => {
   renderAthletes();
   const reg = document.getElementById('registeringBox');
   reg.classList.toggle('hidden', !d.registering.length);
-  reg.textContent = d.registering.length ? `Проходят анкету: ${d.registering.map((x) => x.name).join(', ')}` : '';
+  reg.innerHTML = d.registering.length ? '<div class="reg-title">Зашли по ссылке, но не закончили анкету. Бот им напомнит; если человек не твой или передумал – убери крестиком</div>' : '';
+  d.registering.forEach((x) => {
+    const row = document.createElement('div');
+    row.className = 'reg-row';
+    row.innerHTML = `<span class="person">${avatarHtml(x.name, null, 22)}${esc(x.name)}</span><span class="muted small">${x.since ? `с ${ddmm(x.since)}` : ''}</span>`;
+    const del = iconButton('close', 'Убрать');
+    del.addEventListener('click', async () => {
+      if (!(await confirmDialog(`Убрать ${x.name} из списка? Если захочет вернуться – отправишь новую ссылку, анкета продолжится.`, 'Убрать'))) return;
+      if (await api(`/api/trainer/registering/${x.id}`, { method: 'DELETE' })) { toast('Убрал'); loaders.trainer(); }
+    });
+    row.appendChild(del);
+    reg.appendChild(row);
+  });
   const tb = document.getElementById('trainersBox');
   tb.classList.toggle('hidden', !d.trainers.length);
   tb.innerHTML = `<span>Тренеры:</span> ${d.trainers.map((x) => `<span class="person">${avatarHtml(x.name, x.avatar, 22)}${esc(x.name)}</span>`).join(' ')}`;

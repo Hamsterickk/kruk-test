@@ -427,3 +427,11 @@ body { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
   border: 1px dashed var(--border); background: none; color: var(--accent); font-size: 0.82rem; cursor: pointer; text-align: left;
 }
 .ai-more svg { flex-shrink: 0; }
+
+/* числовые поля без стрелочек-счётчиков */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; color-scheme: dark; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
+.reg-title { margin-bottom: 4px; }
+.reg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.reg-row .person { flex: 1; min-width: 0; }

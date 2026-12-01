@@ -16,6 +16,8 @@ from app.services.club import new_code
 
 logger = logging.getLogger(__name__)
 INVITE_ONLY = ('Это тестовый бот клуба Kruk Team. Вход только по приглашению – попроси ссылку у тренера.')
+USED_LINK = ('Эта ссылка уже использована: каждая ссылка-приглашение работает только для одного человека. '
+             'Попроси у тренера новую – у него в приложении она уже есть.')
 
 
 class Ctx:
@@ -187,21 +189,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     code = context.args[0] if context.args else None
     res = await run(register, tg.id, tg.first_name, tg.username, code)
     if res['status'] == 'invite':
-        await _reply(update, INVITE_ONLY)
+        await _reply(update, USED_LINK if code else INVITE_ONLY)
         return
     if res['status'] == 'inactive':
         await _reply(update, 'Тренер убрал тебя из клуба. Чтобы вернуться – попроси у него новую ссылку.')
         return
     state = await run(user_state, tg.id)
-    await run(_refresh_avatar, state['id'])
+    # сначала ответ человеку, аватарка потом: телеграм бывает отвечает по 10+ секунд
     if state['step']:
         if res['status'] == 'new':
             await _reply(update, guide.WELCOME)
         text, rows = await run(question, state['id'])
         await _reply(update, text, _kb(rows))
-        return
-    await _reply(update, 'На месте 👊 Пиши, что съел, вес, сон, шаги – или открой приложение.\n'
-                         'Как всем пользоваться – /help', _app_kb())
+    else:
+        await _reply(update, 'На месте 👊 Пиши, что съел, вес, сон, шаги – или открой приложение.\n'
+                             'Как всем пользоваться – /help', _app_kb())
+    await run(_refresh_avatar, state['id'])
 
 
 async def _after_answer(update: Update, user_id: int):

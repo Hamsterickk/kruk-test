@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from flask import current_app
 
 from app.models import db, User, SentMark
-from app.services import foods, body, goals, club, avatars
+from app.services import foods, body, goals, club, avatars, profile
 from app.services.tg import send, buttons
 
 logger = logging.getLogger(__name__)
@@ -49,12 +49,43 @@ def tick(now: datetime | None = None) -> int:
         except Exception:
             db.session.rollback()
             logger.exception('Напоминания для %s упали', user.id)
+    try:
+        sent += onboarding_nudge(now)
+    except Exception:
+        db.session.rollback()
+        logger.exception('Напоминание про анкету упало')
     if not current_app.config.get('TESTING'):
         try:
             avatars.refresh_due()
         except Exception:
             db.session.rollback()
             logger.exception('Аватарки упали')
+    return sent
+
+
+NUDGES = [(timedelta(hours=3), 'onb1'), (timedelta(hours=24), 'onb2')]
+
+
+def onboarding_nudge(now: datetime) -> int:
+    """Начал анкету и бросил – через 3 часа и через сутки напоминаем, на каком он вопросе.
+    Ночью не пишем."""
+    if not 10 <= now.hour < 21:
+        return 0
+    sent = 0
+    stuck = User.query.filter(User.is_active == True, User.onboarding_step.isnot(None),  # noqa: E712
+                              User.role != 'admin').all()
+    for u in stuck:
+        age = datetime.utcnow() - (u.created_at or datetime.utcnow())
+        due = [kind for after, kind in NUDGES if age >= after]
+        # давно бросившим – одно напоминание, а не все сразу
+        if due and mark(u.id, due[-1], '1'):
+            for kind in due[:-1]:
+                mark(u.id, kind, '1')
+            q = profile.QUESTIONS.get(u.onboarding_step, '')
+            n = profile.STEPS.index(u.onboarding_step) + 1 if u.onboarding_step in profile.STEPS else 1
+            sent += send(u.tg_id, f"👋 Ты не закончил анкету – осталось совсем чуть-чуть, вопрос {n} из "
+                                  f"{len(profile.STEPS)}:\n\n{q}\n\nПросто ответь сообщением. "
+                                  f"Непонятно, что делать – напиши /help")
     return sent
 
 
