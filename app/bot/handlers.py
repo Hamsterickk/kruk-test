@@ -395,6 +395,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data.startswith('help:'):
         await q.answer()
         _, kind, key = (data.split(':') + ['', ''])[:3]
+        if kind == 'admin' and await run(_help_kind, tg.id) != 'admin':
+            kind, key = 'athlete', 'menu'  # там адрес сервера и команды – только админу
         text, rows = guide.topic(kind, key)
         try:
             await q.edit_message_text(md_to_html(text), parse_mode=ParseMode.HTML, reply_markup=_kb(rows),
