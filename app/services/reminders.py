@@ -34,7 +34,9 @@ def mark(user_id: int, kind: str, ref: str) -> bool:
 
 
 def active_users() -> list[User]:
-    return User.query.filter(User.is_active == True, User.onboarding_step.is_(None)).all()  # noqa: E712
+    # админу бот сам ничего не пишет
+    return User.query.filter(User.is_active == True, User.onboarding_step.is_(None),  # noqa: E712
+                             User.role != 'admin').all()
 
 
 def tick(now: datetime | None = None) -> int:

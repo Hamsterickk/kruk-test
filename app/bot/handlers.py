@@ -10,8 +10,8 @@ from telegram.error import BadRequest
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
 from app.models import db, User, Club, Message, AiUsage, Goal, ATHLETE, TRAINER, ADMIN
-from app.services import chat, profile, goals, reminders, club, avatars
-from app.services.tg import md_to_html, send
+from app.services import chat, profile, goals, reminders, club, avatars, guide
+from app.services.tg import md_to_html, send, remember, clean_chats
 from app.services.club import new_code
 
 logger = logging.getLogger(__name__)
@@ -52,10 +52,29 @@ def _markup_from_dict(markup: dict | None):
 async def _reply(update: Update, text: str, markup=None):
     msg = update.effective_message
     try:
-        await msg.reply_text(md_to_html(text)[:3900], parse_mode=ParseMode.HTML, reply_markup=markup,
-                             disable_web_page_preview=True)
+        sent = await msg.reply_text(md_to_html(text)[:3900], parse_mode=ParseMode.HTML, reply_markup=markup,
+                                    disable_web_page_preview=True)
     except BadRequest:
-        await msg.reply_text(text[:3900], reply_markup=markup)
+        sent = await msg.reply_text(text[:3900], reply_markup=markup)
+    await _track(sent)
+    return sent
+
+
+async def _track(message):
+    """Всё, что есть в чате, запоминаем – в 01:00 бот это удалит."""
+    if not message:
+        return
+    try:
+        await run(remember, message.chat_id, message.message_id)
+    except Exception:
+        logger.warning('Не запомнил сообщение для чистки', exc_info=True)
+
+
+async def track_incoming(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Отдельная группа обработчиков: срабатывает на каждое входящее и ничего не блокирует."""
+    msg = update.message
+    if msg and update.effective_chat and update.effective_chat.type == 'private':
+        await _track(msg)
 
 
 # ===== АНКЕТА =====
@@ -82,6 +101,8 @@ def finish_text(user_id: int) -> str:
     else:
         lines.append('Ты тренер: в приложении есть вкладка «Тренер» – спортсмены, группы, посещаемость.')
     lines += ['', chat.HELP]
+    if u.role == TRAINER:
+        lines += ['', 'Как звать спортсменов, ставить группы и брать занятия – /help']
     return '\n'.join(lines)
 
 
@@ -175,12 +196,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await run(_refresh_avatar, state['id'])
     if state['step']:
         if res['status'] == 'new':
-            await _reply(update, 'Привет! Это тестовый бот Kruk Team: питание, вес, сон, шаги, цели и тренировки клуба. '
-                                 'Сначала короткая анкета – 5 вопросов, по ней посчитаю норму калорий.')
+            await _reply(update, guide.WELCOME)
         text, rows = await run(question, state['id'])
         await _reply(update, text, _kb(rows))
         return
-    await _reply(update, 'На месте 👊 Пиши, что съел, вес, сон, шаги – или открой приложение.', _app_kb())
+    await _reply(update, 'На месте 👊 Пиши, что съел, вес, сон, шаги – или открой приложение.\n'
+                         'Как всем пользоваться – /help', _app_kb())
 
 
 async def _after_answer(update: Update, user_id: int):
@@ -207,6 +228,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(update, 'Тренер убрал тебя из клуба. Чтобы вернуться – попроси у него новую ссылку.')
         return
     text = update.effective_message.text or ''
+    if text.strip().lower().strip('!?. ') in HELP_WORDS:
+        await cmd_help(update, context)
+        return
     if state['step']:
         err = await run(_answer, state['id'], text)
         if err:
@@ -290,6 +314,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer('Нет доступа')
         return
     data = q.data or ''
+    if data.startswith('help:'):
+        await q.answer()
+        _, kind, key = (data.split(':') + ['', ''])[:3]
+        text, rows = guide.topic(kind, key)
+        try:
+            await q.edit_message_text(md_to_html(text), parse_mode=ParseMode.HTML, reply_markup=_kb(rows),
+                                      disable_web_page_preview=True)
+        except BadRequest:
+            pass
+        return
     if data.startswith('ob:'):
         await q.answer()
         if not state['step']:
@@ -337,8 +371,18 @@ async def cmd_app(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _reply(update, 'Приложение:', _app_kb())
 
 
+HELP_WORDS = ('help', 'хелп', 'помощь', 'инструкция', 'как пользоваться', 'что умеешь', 'что ты умеешь')
+
+
+def _help_kind(tg_id: int) -> str:
+    return guide.kind_for(User.query.filter_by(tg_id=tg_id).first())
+
+
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _reply(update, chat.HELP)
+    """Инструкция разделами: тренеру – своя, спортсмену – своя. Работает и посреди анкеты."""
+    kind = await run(_help_kind, update.effective_user.id)
+    text, rows = guide.menu(kind)
+    await _reply(update, text, _kb(rows))
 
 
 def admin_stats(tg_id: int) -> str | None:
@@ -365,7 +409,7 @@ def admin_stats(tg_id: int) -> str | None:
 async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = await run(admin_stats, update.effective_user.id)
     if text:
-        await update.effective_message.reply_text(text, disable_web_page_preview=True)
+        await _track(await update.effective_message.reply_text(text, disable_web_page_preview=True))
 
 
 # ===== ЗАПУСК =====
@@ -377,6 +421,21 @@ async def tick_job():
         logger.exception('Напоминания упали')
 
 
+def _clean_all() -> int:
+    n = clean_chats()
+    chat.clear_all()
+    return n
+
+
+async def clean_job():
+    """01:00 по Москве: чат в телеграме и в приложении – с чистого листа."""
+    try:
+        n = await run(_clean_all)
+        logger.info('Ночная чистка: удалено сообщений в телеграме %s', n)
+    except Exception:
+        logger.exception('Ночная чистка упала')
+
+
 async def setup_menu(app: Application):
     url = Ctx.flask_app.config.get('WEBAPP_URL')
     if url:
@@ -384,11 +443,17 @@ async def setup_menu(app: Application):
             await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Приложение', web_app=WebAppInfo(url=url)))
         except Exception:
             logger.warning('Не получилось поставить кнопку приложения', exc_info=True)
+    try:
+        await app.bot.set_my_commands([('help', 'Инструкция: как пользоваться'), ('app', 'Открыть приложение'),
+                                       ('start', 'Перезапустить бота')])
+    except Exception:
+        logger.warning('Не получилось поставить список команд', exc_info=True)
 
 
 def build(flask_app) -> Application:
     Ctx.flask_app = flask_app
     application = Application.builder().token(flask_app.config['TELEGRAM_BOT_TOKEN']).post_init(setup_menu).build()
+    application.add_handler(MessageHandler(filters.ALL, track_incoming), group=-1)
     application.add_handler(CommandHandler('start', start))
     application.add_handler(CommandHandler('app', cmd_app))
     application.add_handler(CommandHandler('help', cmd_help))

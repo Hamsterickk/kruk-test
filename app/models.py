@@ -203,6 +203,15 @@ class Message(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class TgMessage(db.Model):
+    """Сообщения в телеграм-чате с ботом – чтобы ночью их удалить и чат был чистым."""
+    __tablename__ = 'tg_messages'
+    id = db.Column(db.Integer, primary_key=True)
+    chat_id = db.Column(db.BigInteger, nullable=False, index=True)
+    message_id = db.Column(db.BigInteger, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class AiUsage(db.Model):
     __tablename__ = 'ai_usage'
     id = db.Column(db.Integer, primary_key=True)

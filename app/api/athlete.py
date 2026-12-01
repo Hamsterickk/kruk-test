@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request, g, send_file, abort
 
 from app.auth import user_required
 from app.models import db, Club, Food, Meal, Goal, Location
-from app.services import foods, body, goals, club, chat, profile, ai, avatars
+from app.services import foods, body, goals, club, chat, profile, ai, avatars, guide
 
 bp = Blueprint('athlete', __name__)
 
@@ -175,6 +175,41 @@ def food_log():
     meal = foods.log_from_food(g.user.id, food, grams=grams)
     db.session.commit()
     return jsonify(_meal_json(meal))
+
+
+@bp.route('/food/ai', methods=['POST'])
+@user_required
+def food_ai():
+    """Продукта нет в базе – ИИ сам прикидывает КБЖУ и записывает (с пометкой ≈)."""
+    data = request.json or {}
+    name = str(data.get('name') or '').strip()[:120]
+    if sum(ch.isalpha() for ch in name) < 2:
+        return jsonify({'error': 'Напиши, что съел'}), 400
+    grams = _num(data.get('grams'), 1, 3000) if data.get('grams') not in (None, '') else None
+    if data.get('grams') not in (None, '') and grams is None:
+        return jsonify({'error': 'Вес порции от 1 до 3000 г'}), 400
+    if ai.left_today(g.user.id) == 0:
+        return jsonify({'error': 'ИИ на сегодня закончился. Добавь продукт в «Мою базу» – цифры с упаковки'}), 429
+    last = Meal.query.filter_by(user_id=g.user.id).order_by(Meal.id.desc()).first()
+    last_id = last.id if last else 0
+    text = f"Запиши еду, съел сегодня: {name}" + (f", {grams:g} г" if grams else '')
+    try:
+        out = ai.reply(g.user, text, [])
+    except ai.AiUnavailable:
+        return jsonify({'error': 'ИИ сейчас не отвечает, попробуй через минуту или напиши в чат'}), 503
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Не получилось, попробуй ещё раз'}), 500
+    new = Meal.query.filter(Meal.user_id == g.user.id, Meal.id > last_id).order_by(Meal.id).all()
+    if not new:
+        return jsonify({'error': out.get('text') or 'ИИ не смог посчитать, попробуй написать иначе'}), 422
+    return jsonify({'meals': [_meal_json(m) for m in new], 'left': ai.left_today(g.user.id)})
+
+
+@bp.route('/guide')
+@user_required
+def guide_json():
+    return jsonify(guide.as_json(g.user))
 
 
 @bp.route('/food/meal/<int:meal_id>', methods=['POST', 'DELETE'])

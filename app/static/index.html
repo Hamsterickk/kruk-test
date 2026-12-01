@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/600.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/montserrat@5.0.20/700.css">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <div id="gate" class="gate hidden">
@@ -26,7 +26,13 @@
     <section id="screen-home" class="screen active">
       <div class="hello">
         <div class="hello-left"><span id="helloAvatar"></span><div><div class="hello-name" id="helloName">Привет</div><div class="hello-sub" id="helloSub"></div></div></div>
-        <span class="badge">тест</span>
+        <button type="button" class="help-btn" id="helpBtn" aria-label="Инструкция"><span id="helpIco"></span><span>Помощь</span></button>
+      </div>
+
+      <div class="help-card hidden" id="helpCard">
+        <div class="help-card-text"><b>Первый раз здесь?</b><span>Короткая инструкция – что где нажимать</span></div>
+        <button type="button" class="btn-small accent" id="helpCardOpen">Открыть</button>
+        <button type="button" class="icon-btn" id="helpCardClose" aria-label="Скрыть"></button>
       </div>
 
       <div class="widget tracker">
@@ -220,6 +226,18 @@
     </div>
   </div>
 
+  <!-- Инструкция -->
+  <div id="helpSheet" class="sheet hidden">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><div class="sheet-title">Как пользоваться</div><div class="muted small">Нажми на раздел, чтобы открыть</div></div>
+        <button class="icon-btn" id="helpClose" aria-label="Закрыть"></button>
+      </div>
+      <div class="seg hidden" id="helpTabs"></div>
+      <div id="helpBody"></div>
+    </div>
+  </div>
+
   <nav id="bottomNav">
     <button class="nav-btn active" data-screen="home"><span class="nav-ico" data-icon="home"></span>Сегодня</button>
     <button class="nav-btn" data-screen="food"><span class="nav-ico" data-icon="food"></span>Еда</button>
@@ -239,6 +257,6 @@
     </div>
   </div>
   <div id="toast"></div>
-  <script src="main.js?v=5"></script>
+  <script src="main.js?v=6"></script>
 </body>
 </html>

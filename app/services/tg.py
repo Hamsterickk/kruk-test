@@ -7,6 +7,8 @@ import re
 import requests
 from flask import current_app
 
+from app.models import db, TgMessage, User
+
 logger = logging.getLogger(__name__)
 MAX_LEN = 3900
 
@@ -41,6 +43,9 @@ def webapp_button(text: str = 'Открыть приложение') -> dict | N
 
 
 def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = True) -> bool:
+    """Сообщение от бота по его инициативе. Админу бот сам ничего не пишет – только отвечает."""
+    if tg_id and tg_id == current_app.config.get('ADMIN_TELEGRAM_ID'):
+        return False
     token = current_app.config.get('TELEGRAM_BOT_TOKEN')
     if not token:
         logger.warning('Нет токена бота, сообщение не отправлено')
@@ -54,6 +59,10 @@ def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = Tru
         if r.status_code != 200:
             logger.warning('Телеграм не принял сообщение для %s: %s', tg_id, r.text[:300])
             return False
+        try:
+            remember(tg_id, r.json()['result']['message_id'])
+        except (ValueError, KeyError, TypeError):
+            pass
         return True
     except requests.RequestException:
         logger.warning('Телеграм недоступен', exc_info=True)
@@ -88,3 +97,46 @@ def fetch_avatar(tg_id: int) -> tuple[str, bytes] | None:
     except (requests.RequestException, ValueError, KeyError):
         logger.warning('Не получилось скачать аватарку %s', tg_id, exc_info=True)
         return None
+
+
+# ===== НОЧНАЯ ЧИСТКА ЧАТА =====
+
+def remember(chat_id: int, message_id: int):
+    """Запомнить сообщение в чате с ботом – ночью удалим."""
+    if not chat_id or not message_id:
+        return
+    db.session.add(TgMessage(chat_id=chat_id, message_id=message_id))
+    db.session.commit()
+
+
+def clean_chats() -> int:
+    """В 01:00 по Москве: удалить вчерашнюю переписку в телеграме. Записи (еда, вес, тренировки)
+    остаются. Телеграм даёт удалять сообщения не старше 48 часов – чистим каждую ночь.
+    Кто сейчас посреди анкеты – того не трогаем, чтобы не пропал вопрос."""
+    token = current_app.config.get('TELEGRAM_BOT_TOKEN')
+    busy = {u.tg_id for u in User.query.filter(User.onboarding_step.isnot(None)).all()}
+    rows = TgMessage.query.order_by(TgMessage.chat_id, TgMessage.message_id).all()
+    by_chat: dict[int, list[TgMessage]] = {}
+    for row in rows:
+        if row.chat_id not in busy:
+            by_chat.setdefault(row.chat_id, []).append(row)
+    deleted = 0
+    for chat_id, items in by_chat.items():
+        ids = [x.message_id for x in items]
+        for i in range(0, len(ids), 100):
+            part = ids[i:i + 100]
+            if token:
+                try:
+                    r = requests.post(f'https://api.telegram.org/bot{token}/deleteMessages',
+                                      json={'chat_id': chat_id, 'message_ids': part}, timeout=10)
+                    if r.status_code == 200:
+                        deleted += len(part)
+                    else:
+                        logger.info('Чат %s почистить не вышло: %s', chat_id, r.text[:200])
+                except requests.RequestException:
+                    logger.warning('Телеграм недоступен при чистке', exc_info=True)
+                    continue
+        for x in items:
+            db.session.delete(x)
+    db.session.commit()
+    return deleted

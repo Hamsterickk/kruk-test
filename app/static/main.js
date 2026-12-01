@@ -10,6 +10,8 @@ const ICONS = {
   left: svg('<path d="M15 5l-7 7 7 7"/>', 18, 2),
   right: svg('<path d="M9 5l7 7-7 7"/>', 18, 2),
   down: svg('<path d="M6 9l6 6 6-6"/>', 18, 2),
+  spark: svg('<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5L5 9.7l5.2-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>', 16),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.8"/><path d="M12 17.2v.1"/>', 20),
   send: svg('<path d="M5 12h13"/><path d="M13 6l6 6-6 6"/>', 20, 2.2),
   home: svg('<path d="M4 11l8-6.5 8 6.5"/><path d="M6 10v9h12v-9"/>', 20),
   food: svg('<path d="M7 3v8a2 2 0 0 0 2 2v8"/><path d="M11 3v8a2 2 0 0 1-2 2"/><path d="M17 21V3c-1.7 1-3 3.3-3 7 0 2 1 3 3 3"/>', 20),
@@ -387,7 +389,7 @@ async function runSearch(q) {
   if (!items) return;
   list.innerHTML = '';
   if (!items.length) {
-    list.innerHTML = '<div class="empty">Не нашёл. Добавь в «Мою базу» ниже или напиши в чат – посчитает ИИ.</div>';
+    list.appendChild(aiBox(q, true));
     return;
   }
   items.forEach((f) => {
@@ -411,6 +413,40 @@ async function runSearch(q) {
     });
     list.appendChild(row);
   });
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'ai-more';
+  more.innerHTML = `${ICONS.spark}<span>Нет нужного? Посчитать «${esc(q)}» с ИИ</span>`;
+  more.addEventListener('click', () => { more.replaceWith(aiBox(q, false)); });
+  list.appendChild(more);
+}
+
+// Продукта нет в базе – ИИ сам прикинет КБЖУ и запишет
+function aiBox(q, notFound) {
+  const box = document.createElement('div');
+  box.className = 'ai-box';
+  box.innerHTML = `${notFound ? `<div class="ai-title">«${esc(q)}» нет в базе – не страшно</div>` : ''}
+    <div class="ai-text">ИИ сам посчитает калории и запишет. Впиши, сколько грамм (не знаешь – оставь пустым, возьмёт обычную порцию).</div>
+    <div class="grams-row"><input type="number" inputmode="decimal" placeholder="Граммы"><button type="button" class="btn-ai">${ICONS.spark}<span>Посчитать ИИ</span></button></div>
+    ${notFound ? '<div class="hint">Знаешь КБЖУ с упаковки – добавь в «Мою базу» внизу, тогда ИИ не понадобится.</div>' : ''}`;
+  const input = box.querySelector('input');
+  const btn = box.querySelector('.btn-ai');
+  const go = async () => {
+    btn.disabled = true;
+    btn.querySelector('span').textContent = 'Считаю…';
+    const r = await api('/api/food/ai', { json: { name: q, grams: input.value.trim() } });
+    btn.disabled = false;
+    btn.querySelector('span').textContent = 'Посчитать ИИ';
+    if (!r) return;
+    const m = r.meals[0];
+    toast(r.meals.length === 1 ? `Записал: ${m.name} ${m.grams} г – ${m.kcal} ккал` : `Записал: ${r.meals.map((x) => x.name).join(', ')}`);
+    document.getElementById('foodSearch').value = '';
+    document.getElementById('foodResults').innerHTML = '';
+    loaders.food();
+  };
+  btn.addEventListener('click', go);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return box;
 }
 
 function mealRow(m) {
@@ -1053,6 +1089,61 @@ document.getElementById('locAddBtn').addEventListener('click', async () => {
   if (r) { document.getElementById('locName').value = ''; document.getElementById('locAddress').value = ''; loaders.trainer(); }
 });
 
+// ===== ИНСТРУКЦИЯ =====
+// Тот же текст, что в боте по /help. Тренеру – своя и спортсменская вкладки
+let guideData = null;
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* без памяти – не страшно */ } },
+};
+
+async function openHelp() {
+  if (!guideData) guideData = await api('/api/guide');
+  if (!guideData) return;
+  store.set('helpSeen', '1');
+  document.getElementById('helpCard').classList.add('hidden');
+  const tabs = document.getElementById('helpTabs');
+  const guides = guideData.guides;
+  tabs.classList.toggle('hidden', guides.length < 2);
+  tabs.innerHTML = guides.map((g, i) => `<button type="button" data-i="${i}" class="${i ? '' : 'active'}">${esc(g.title)}</button>`).join('');
+  tabs.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    renderGuide(guides[Number(b.dataset.i)]);
+  }));
+  renderGuide(guides[0]);
+  document.getElementById('helpSheet').classList.remove('hidden');
+  document.body.classList.add('locked');
+}
+
+function renderGuide(g) {
+  const body = document.getElementById('helpBody');
+  body.innerHTML = '';
+  g.topics.forEach((t, i) => {
+    const item = document.createElement('div');
+    item.className = `guide-item${i === 0 ? ' open' : ''}`;
+    item.innerHTML = `<button type="button" class="guide-head"><span>${esc(t.title)}</span><span class="chevron">›</span></button>
+      <div class="guide-text">${mdLite(t.text)}</div>`;
+    item.querySelector('.guide-head').addEventListener('click', () => item.classList.toggle('open'));
+    body.appendChild(item);
+  });
+}
+
+function closeHelp() {
+  document.getElementById('helpSheet').classList.add('hidden');
+  document.body.classList.remove('locked');
+}
+document.getElementById('helpIco').innerHTML = ICONS.help;
+document.getElementById('helpCardClose').innerHTML = ICONS.close;
+document.getElementById('helpBtn').addEventListener('click', openHelp);
+document.getElementById('helpCardOpen').addEventListener('click', openHelp);
+document.getElementById('helpCardClose').addEventListener('click', () => {
+  store.set('helpSeen', '1');
+  document.getElementById('helpCard').classList.add('hidden');
+});
+document.getElementById('helpClose').innerHTML = ICONS.close;
+document.getElementById('helpClose').addEventListener('click', closeHelp);
+document.getElementById('helpSheet').addEventListener('click', (e) => { if (e.target.id === 'helpSheet') closeHelp(); });
+
 // ===== СТАРТ =====
 (async () => {
   me = await api('/api/me');
@@ -1060,6 +1151,7 @@ document.getElementById('locAddBtn').addEventListener('click', async () => {
   document.getElementById('helloName').textContent = me.name ? `Привет, ${me.name}` : 'Привет';
   document.getElementById('helloAvatar').innerHTML = avatarHtml(me.name, me.avatar, 42);
   document.getElementById('helloSub').textContent = me.club || '';
+  if (!store.get('helpSeen') && me.role !== 'admin') document.getElementById('helpCard').classList.remove('hidden');
   if (me.is_trainer) {
     // тренеру своя вкладка вместо «Клуба»: группы ему не ставятся
     document.getElementById('navTrainer').classList.remove('hidden');
