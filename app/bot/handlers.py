@@ -327,6 +327,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except BadRequest:
             pass
         return
+    if data.startswith('bc:'):
+        await on_broadcast(update, context, data)
+        return
     if data.startswith('ob:'):
         await q.answer()
         if not state['step']:
@@ -406,13 +409,84 @@ def admin_stats(tg_id: int) -> str | None:
             f"Сообщений за сутки: {msgs}\n"
             f"ИИ сегодня: {sum(a.requests for a in ai)} запросов, {sum(a.tokens for a in ai)} токенов\n\n"
             f"Ссылка спортсменам: https://t.me/{name}?start={c.join_code}\n"
-            f"Ссылка тренерам: https://t.me/{name}?start={c.trainer_code}")
+            f"Ссылка тренерам: https://t.me/{name}?start={c.trainer_code}\n\n"
+            f"Рассылка: /send и текст в том же сообщении")
 
 
 async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = await run(admin_stats, update.effective_user.id)
     if text:
         await _track(await update.effective_message.reply_text(text, disable_web_page_preview=True))
+
+
+# ===== РАССЫЛКА (только админ) =====
+
+AUDIENCES = {'all': 'всем', 'ath': 'спортсменам', 'tr': 'тренерам'}
+
+
+def _is_admin(tg_id: int) -> bool:
+    u = User.query.filter_by(tg_id=tg_id).first()
+    return bool(u and u.role == ADMIN)
+
+
+def _recipients(kind: str) -> list[int]:
+    q = User.query.filter(User.is_active == True, User.role != ADMIN)  # noqa: E712
+    if kind == 'ath':
+        q = q.filter(User.role == ATHLETE)
+    elif kind == 'tr':
+        q = q.filter(User.role == TRAINER)
+    return [u.tg_id for u in q.all()]
+
+
+def _broadcast(kind: str, text: str) -> tuple[int, int]:
+    import time
+    ok = fail = 0
+    for tg_id in _recipients(kind):
+        if send(tg_id, text, keep=True):  # рассылку ночная чистка не трогает
+            ok += 1
+        else:
+            fail += 1
+        time.sleep(0.05)  # телеграм пускает ~30 сообщений в секунду
+    return ok, fail
+
+
+async def cmd_send(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/send Текст – бот показывает, как это будет выглядеть, и спрашивает, кому отправить."""
+    if not await run(_is_admin, update.effective_user.id):
+        return
+    raw = update.effective_message.text or ''
+    parts = raw.split(None, 1)
+    text = parts[1].strip() if len(parts) > 1 else ''
+    if not text:
+        await _reply(update, 'Напиши текст рассылки в том же сообщении после команды, например:\n\n'
+                             '/send Завтра тренировки не будет, зал закрыт 🙏\n\n'
+                             'Можно в несколько строк. **Жирный** – двумя звёздочками.')
+        return
+    context.user_data['broadcast'] = text
+    counts = {k: len(await run(_recipients, k)) for k in AUDIENCES}
+    await _reply(update, f"📣 Так увидят рассылку:\n\n{text}")
+    rows = [[(f"Всем ({counts['all']})", 'bc:all')],
+            [(f"Спортсменам ({counts['ath']})", 'bc:ath'), (f"Тренерам ({counts['tr']})", 'bc:tr')],
+            [('Отмена', 'bc:no')]]
+    await _reply(update, 'Кому отправить?', _kb(rows))
+
+
+async def on_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE, data: str):
+    q = update.callback_query
+    if not await run(_is_admin, update.effective_user.id):
+        await q.answer('Нет доступа')
+        return
+    kind = data.split(':', 1)[1]
+    text = context.user_data.pop('broadcast', None)
+    if kind == 'no' or kind not in AUDIENCES or not text:
+        await q.answer()
+        await q.edit_message_text('Рассылка отменена' if kind == 'no' else 'Рассылка устарела – отправь /send ещё раз')
+        return
+    await q.answer('Отправляю…')
+    await q.edit_message_text(f"⏳ Отправляю {AUDIENCES[kind]}…")
+    ok, fail = await run(_broadcast, kind, text)
+    tail = f", не дошло {fail} (заблокировали бота)" if fail else ''
+    await q.edit_message_text(f"✅ Рассылка {AUDIENCES[kind]}: доставлено {ok}{tail}")
 
 
 # ===== ЗАПУСК =====
@@ -461,6 +535,7 @@ def build(flask_app) -> Application:
     application.add_handler(CommandHandler('app', cmd_app))
     application.add_handler(CommandHandler('help', cmd_help))
     application.add_handler(CommandHandler('admin', cmd_admin))
+    application.add_handler(CommandHandler('send', cmd_send))
     application.add_handler(CallbackQueryHandler(on_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     application.add_handler(MessageHandler(~filters.TEXT & ~filters.COMMAND, on_other))

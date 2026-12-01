@@ -42,8 +42,9 @@ def webapp_button(text: str = 'Открыть приложение') -> dict | N
     return {'inline_keyboard': [[{'text': text, 'web_app': {'url': url}}]]} if url else None
 
 
-def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = True) -> bool:
-    """Сообщение от бота по его инициативе. Админу бот сам ничего не пишет – только отвечает."""
+def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = True, keep: bool = False) -> bool:
+    """Сообщение от бота по его инициативе. Админу бот сам ничего не пишет – только отвечает.
+    keep – не удалять при ночной чистке (рассылка админа)."""
     if tg_id and tg_id == current_app.config.get('ADMIN_TELEGRAM_ID'):
         return False
     token = current_app.config.get('TELEGRAM_BOT_TOKEN')
@@ -59,6 +60,8 @@ def send(tg_id: int, text: str, markup: dict | None = None, markdown: bool = Tru
         if r.status_code != 200:
             logger.warning('Телеграм не принял сообщение для %s: %s', tg_id, r.text[:300])
             return False
+        if keep:
+            return True
         try:
             remember(tg_id, r.json()['result']['message_id'])
         except (ValueError, KeyError, TypeError):

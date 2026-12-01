@@ -21,6 +21,6 @@ class Config:
     GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions'
     # Бесплатный Groq: у каждой модели свой дневной лимит. Кончился у первой – берём следующую
     GROQ_MODELS = [m.strip() for m in os.environ.get(
-        'GROQ_MODELS', 'llama-3.3-70b-versatile,openai/gpt-oss-20b,qwen/qwen3-32b').split(',') if m.strip()]
+        'GROQ_MODELS', 'openai/gpt-oss-20b,qwen/qwen3.8-27b').split(',') if m.strip()]
     # Сколько сообщений в день один человек может отдать ИИ. Записи скриптом лимит не тратят
     AI_DAILY_LIMIT = int(os.environ.get('AI_DAILY_LIMIT', 8))
